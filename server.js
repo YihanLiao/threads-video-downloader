@@ -26,7 +26,7 @@ export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cac
   function json(res, status, payload) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(payload)); }
   async function materialize(job, item) {
     if (item.file) return readFile(item.file);
-    const { body: data, contentType } = await limitedFetch(item.source, { limit: MAX_FILE, media: true, fetchImpl });
+    const { body: data, contentType } = await limitedFetch(item.source, { limit: MAX_FILE, media: true, platform: item.platform, fetchImpl });
     if (job.bytes + data.length > MAX_BATCH) throw new AppError('此批次總大小超過 200 MB，請分批解析下載。', 413);
     if (item.type === 'video' && !/^(video\/mp4|application\/octet-stream)/i.test(contentType)) throw new AppError('影片來源格式不正確。');
     if (item.type === 'image') {
@@ -41,7 +41,7 @@ export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cac
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     let acquired = false, activeJob;
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -65,16 +65,25 @@ export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cac
         for (const inputUrl of [...new Set(input.urls)]) {
           try {
             const parsed = parsePostUrl(inputUrl);
-            const { body: html } = await limitedFetch(parsed.url, { limit: 12 * 1024 * 1024, fetchImpl });
-            const post = extractPost(html.toString('utf8'), parsed.code);
+            const { body: html } = await limitedFetch(parsed.url, { limit: 12 * 1024 * 1024, platform: parsed.platform, fetchImpl });
+            const post = extractPost(html.toString('utf8'), parsed.code, parsed.platform);
             if (job.media.length + post.media.length > 50) throw new AppError('每批次最多 50 個媒體檔案，請分批下載。');
-            const media = post.media.map(m => ({ ...m, id: randomUUID(), code: post.code, author: post.author })); job.media.push(...media);
-            results.push({ url: parsed.url, code: post.code, author: post.author, caption: post.caption,
-              media: media.map(({ source, ...m }) => ({ ...m, downloadUrl: `/api/jobs/${job.id}/files/${m.id}` })) });
+            const media = post.media.map(m => ({ ...m, id: randomUUID(), code: post.code, author: post.author, platform: parsed.platform })); job.media.push(...media);
+            results.push({ url: parsed.url, platform: parsed.platform, code: post.code, author: post.author, caption: post.caption,
+              media: media.map(({ source, thumbnailSource, ...m }) => ({ ...m, thumbnailUrl: thumbnailSource ? `/api/jobs/${job.id}/thumbnails/${m.id}` : null, downloadUrl: `/api/jobs/${job.id}/files/${m.id}` })) });
           } catch (error) { results.push({ url: inputUrl, error: publicError(error) }); }
         }
         if (!job.media.length) jobs.delete(job.id);
         json(res, 200, { jobId: job.media.length ? job.id : null, expiresAt: job.created + TTL, results }); return;
+      }
+      const thumbnail = url.pathname.match(/^\/api\/jobs\/([\w-]+)\/thumbnails\/([\w-]+)$/);
+      if (req.method === 'GET' && thumbnail) {
+        const job = jobs.get(thumbnail[1]);
+        const item = job?.media.find(m => m.id === thumbnail[2]);
+        if (!item?.thumbnailSource) throw new AppError('沒有可用的縮圖。', 404);
+        const { body: data, contentType } = await limitedFetch(item.thumbnailSource, { limit: 5 * 1024 * 1024, media: true, platform: item.platform, fetchImpl });
+        if (!/^image\/(jpeg|png|webp)(;|$)/i.test(contentType)) throw new AppError('縮圖格式不正確。');
+        res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': data.length }); res.end(data); return;
       }
       const route = url.pathname.match(/^\/api\/jobs\/([\w-]+)(?:\/files\/([\w-]+)|\/(zip))?$/);
       if (!route) throw new AppError('找不到此 API。', 404);
@@ -98,7 +107,7 @@ export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cac
         const files = [];
         for (const id of new Set(ids)) { const item = job.media.find(m => m.id === id); const data = await materialize(job, item); files.push({ name: filename(item), data }); }
         const data = makeZip(files);
-        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="threads-media.zip"', 'Content-Length': data.length }); res.end(data); return;
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="social-media.zip"', 'Content-Length': data.length }); res.end(data); return;
       }
       throw new AppError('不支援此請求方法。', 405);
     } catch (error) {
@@ -113,10 +122,10 @@ export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cac
 function publicError(error) {
   if (error instanceof AppError) return error.message;
   if (['TimeoutError', 'AbortError'].includes(error.name)) return '來源回應逾時，請稍後再試。';
-  return '無法連線至 Threads 或媒體來源，請確認伺服器網路後重試。';
+  return '無法連線至 Threads、Instagram 或媒體來源，請確認伺服器網路後重試。';
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT || 3000), host = process.env.HOST || '127.0.0.1';
+  const port = Number(process.env.PORT || 48371), host = process.env.HOST || '127.0.0.1';
   const server = createApp(); server.listen(port, host, () => console.log(`Threads Downloader: http://${host}:${port}`));
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(); server.closeIdleConnections(); });
 }

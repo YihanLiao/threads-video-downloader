@@ -32,13 +32,29 @@ async function download(item) {
   } catch (error) { status(error.message, true); } finally { working = false; controls(); }
 }
 function node(tag, className, text) { const el = document.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; }
+// Load covers one at a time so automatic thumbnails do not overwhelm the download API.
+async function loadThumbnails(buttons) {
+  for (const [button, item] of buttons) {
+    if (!button.isConnected) continue;
+    const img = node('img', 'media-thumbnail');
+    img.alt = ''; img.decoding = 'async';
+    const loaded = await new Promise(resolve => {
+      img.onload = () => resolve(true); img.onerror = () => resolve(false);
+      img.src = item.thumbnailUrl;
+    });
+    if (loaded && button.isConnected) { button.prepend(img); button.classList.add('has-thumbnail'); }
+  }
+}
 function render() {
+  const thumbnails = [];
   $('results').replaceChildren(); $('empty').hidden = !!items.length;
   for (const item of items) {
     const row = node('article', 'media-row'), check = node('input', 'row-checkbox');
     check.type = 'checkbox'; check.checked = selected.has(item.id); check.setAttribute('aria-label', `選取 ${item.code} 第 ${item.position} 個媒體`);
     check.addEventListener('change', () => { check.checked ? selected.add(item.id) : selected.delete(item.id); controls(); });
     const preview = node('div', 'media-preview'), play = node('button', 'preview-button', item.type === 'video' ? '▷ 預覽影片' : '▧ 預覽圖片'); play.type = 'button';
+    const label = node('span', 'preview-label', play.textContent); play.replaceChildren(label);
+    if (item.thumbnailUrl) thumbnails.push([play, item]);
     play.addEventListener('click', async () => {
       working = true; controls(); status('正在載入預覽…');
       try {
@@ -52,12 +68,13 @@ function render() {
     preview.append(play);
     const info = node('div', 'media-info');
     info.append(node('h3', '', `${item.code}_${String(item.position).padStart(2, '0')}.${item.extension}`));
-    const detail = node('p'); detail.append(node('span', 'badge', item.type === 'video' ? '影片 · MP4' : '圖片'), document.createTextNode(`${item.width && item.height ? `${item.width} × ${item.height} · ` : ''}${item.author ? `@${item.author}` : 'Threads'}`));
+    const detail = node('p'); detail.append(node('span', 'badge', item.type === 'video' ? '影片 · MP4' : '圖片'), document.createTextNode(`${item.width && item.height ? `${item.width} × ${item.height} · ` : ''}${item.author ? `@${item.author}` : (item.platform === 'instagram' ? 'Instagram' : 'Threads')}`));
     info.append(detail); if (item.caption) info.append(node('p', 'caption', item.caption));
     const button = node('button', 'button download-one', '↓ 下載'); button.type = 'button'; button.addEventListener('click', () => download(item));
     row.append(check, preview, info, button); $('results').append(row);
   }
   controls();
+  void loadThumbnails(thumbnails);
 }
 function clearLocal() { for (const item of items) if (item.previewObjectUrl) URL.revokeObjectURL(item.previewObjectUrl); items = []; selected.clear(); jobId = null; render(); }
 $('resolve-form').addEventListener('submit', async event => {
@@ -88,7 +105,7 @@ $('clear').addEventListener('click', async () => {
 });
 $('zip').addEventListener('click', async () => {
   if (!jobId || !selected.size || working) return; working = true; controls(); status('正在下載來源檔案並打包 ZIP，檔案較大時需要一些時間…');
-  try { const response = await request(`/api/jobs/${jobId}/zip`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...selected] }) }); save(await response.blob(), 'threads-media.zip'); status('ZIP 已準備完成，已交由瀏覽器下載。'); }
+  try { const response = await request(`/api/jobs/${jobId}/zip`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...selected] }) }); save(await response.blob(), 'social-media.zip'); status('ZIP 已準備完成，已交由瀏覽器下載。'); }
   catch (error) { status(error.message, true); } finally { working = false; controls(); }
 });
 render();

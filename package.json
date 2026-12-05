@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
+    "prod": "sh scripts/prod.sh",
     "dev": "node --watch server.js",
     "test": "node --test"
   }
