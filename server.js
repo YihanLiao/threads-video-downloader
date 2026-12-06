@@ -5,12 +5,13 @@ import path from 'node:path';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { AppError, parsePostUrl, extractPost, limitedFetch } from './lib/extractor.js';
 import { makeZip } from './lib/zip.js';
+import { resolveChromePost } from './lib/chrome.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TTL = 30 * 60_000, MAX_FILE = 100 * 1024 * 1024, MAX_BATCH = 200 * 1024 * 1024;
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 
-export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cache', randomUUID()) } = {}) {
+export function createApp({ fetchImpl = fetch, chromeResolver = resolveChromePost, cacheRoot = path.join(ROOT, '.cache', randomUUID()) } = {}) {
   const jobs = new Map(); let busy = 0;
   async function clean() {
     for (const [id, job] of jobs) if (Date.now() - job.created > TTL && !job.active) {
@@ -59,14 +60,24 @@ export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cac
       if (url.pathname === '/api/resolve' && req.method === 'POST') {
         const input = await body(req);
         if (!Array.isArray(input.urls) || !input.urls.length || input.urls.length > 10 || input.urls.some(u => typeof u !== 'string')) throw new AppError('每次請提供 1–10 個貼文網址。', 400);
+        const chromeAssist = input.chromeAssist === true;
+        if (chromeAssist && (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '') || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress) || req.headers.origin !== `http://${req.headers.host}`)) {
+          throw new AppError('Chrome 輔助僅可從本機下載器網頁使用。', 403);
+        }
         if (jobs.size >= 10) throw new AppError('暫存工作已滿，請清除現有佇列或稍後重試。', 429);
         const job = { id: randomUUID(), created: Date.now(), media: [], bytes: 0, active: false }; jobs.set(job.id, job);
         const results = [];
         for (const inputUrl of [...new Set(input.urls)]) {
           try {
             const parsed = parsePostUrl(inputUrl);
-            const { body: html } = await limitedFetch(parsed.url, { limit: 12 * 1024 * 1024, platform: parsed.platform, fetchImpl });
-            const post = extractPost(html.toString('utf8'), parsed.code, parsed.platform);
+            let post;
+            try {
+              const { body: html } = await limitedFetch(parsed.url, { limit: 12 * 1024 * 1024, platform: parsed.platform, fetchImpl });
+              post = extractPost(html.toString('utf8'), parsed.code, parsed.platform);
+            } catch (error) {
+              if (!chromeAssist || parsed.platform !== 'threads') throw error;
+              post = await chromeResolver(parsed);
+            }
             if (job.media.length + post.media.length > 50) throw new AppError('每批次最多 50 個媒體檔案，請分批下載。');
             const media = post.media.map(m => ({ ...m, id: randomUUID(), code: post.code, author: post.author, platform: parsed.platform })); job.media.push(...media);
             results.push({ url: parsed.url, platform: parsed.platform, code: post.code, author: post.author, caption: post.caption,
@@ -122,7 +133,7 @@ export function createApp({ fetchImpl = fetch, cacheRoot = path.join(ROOT, '.cac
 function publicError(error) {
   if (error instanceof AppError) return error.message;
   if (['TimeoutError', 'AbortError'].includes(error.name)) return '來源回應逾時，請稍後再試。';
-  return '無法連線至 Threads、Instagram 或媒體來源，請確認伺服器網路後重試。';
+  return '無法連線至 Threads、Instagram、X 或媒體來源，請確認伺服器網路後重試。';
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 48371), host = process.env.HOST || '127.0.0.1';

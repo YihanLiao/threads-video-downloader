@@ -9,6 +9,8 @@
   "scripts": {
     "start": "node server.js",
     "prod": "sh scripts/prod.sh",
+    "restart": "sh scripts/restart.sh",
+    "stop": "sh scripts/stop.sh",
     "dev": "node --watch server.js",
     "test": "node --test"
   }

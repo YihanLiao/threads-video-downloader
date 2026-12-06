@@ -4,6 +4,7 @@ const selected = new Set();
 function status(message, error = false) { $('status').textContent = message; $('status').dataset.kind = error ? 'error' : 'info'; $('status').hidden = !message; }
 function controls() {
   $('resolve').disabled = working; $('urls').disabled = working; $('paste').disabled = working;
+  $('chrome-assist').disabled = working;
   $('clear').disabled = working || !items.length;
   $('zip').disabled = working || !selected.size;
   $('select-all').disabled = working || !items.length;
@@ -68,7 +69,7 @@ function render() {
     preview.append(play);
     const info = node('div', 'media-info');
     info.append(node('h3', '', `${item.code}_${String(item.position).padStart(2, '0')}.${item.extension}`));
-    const detail = node('p'); detail.append(node('span', 'badge', item.type === 'video' ? '影片 · MP4' : '圖片'), document.createTextNode(`${item.width && item.height ? `${item.width} × ${item.height} · ` : ''}${item.author ? `@${item.author}` : (item.platform === 'instagram' ? 'Instagram' : 'Threads')}`));
+    const detail = node('p'); detail.append(node('span', 'badge', item.type === 'video' ? '影片 · MP4' : '圖片'), document.createTextNode(`${item.width && item.height ? `${item.width} × ${item.height} · ` : ''}${item.author ? `@${item.author}` : ({ instagram: 'Instagram', x: 'X', threads: 'Threads' }[item.platform] || '')}`));
     info.append(detail); if (item.caption) info.append(node('p', 'caption', item.caption));
     const button = node('button', 'button download-one', '↓ 下載'); button.type = 'button'; button.addEventListener('click', () => download(item));
     row.append(check, preview, info, button); $('results').append(row);
@@ -85,7 +86,7 @@ $('resolve-form').addEventListener('submit', async event => {
   try {
     if (jobId) { try { await request(`/api/jobs/${jobId}`, { method: 'DELETE' }); } catch (error) { if (error.status !== 404) throw error; } }
     clearLocal();
-    const response = await request('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls }) });
+    const response = await request('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls, chromeAssist: $('chrome-assist').checked }) });
     const data = await response.json(); jobId = data.jobId;
     const errors = [];
     for (const result of data.results) {

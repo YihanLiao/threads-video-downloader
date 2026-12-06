@@ -2,3 +2,4 @@
 
 /* Poster stays visible until the user requests full-media preview. */
 .preview-button{position:relative;display:grid;place-items:center;padding:0;overflow:hidden;border-radius:8px}.preview-button .media-thumbnail{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.preview-label{position:relative;z-index:1}.preview-button.has-thumbnail .preview-label{color:#fff;background:#18251dbe;border-radius:6px;padding:4px 7px;font-size:10px;box-shadow:0 1px 6px #0003}.preview-button.has-thumbnail:hover .preview-label{background:#18251de8}.media-preview video{min-width:0;min-height:0}
+.chrome-option{display:flex;align-items:center;gap:8px;color:#657652;font-size:12px;margin-top:14px;line-height:1.6;cursor:pointer}
